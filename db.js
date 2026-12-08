@@ -10,6 +10,8 @@ export const joins = db.collection("joins");
 export async function connectToMongoDB() {
   try {
     await client.connect();
+    // One join per person per event, enforced by the database itself.
+    await joins.createIndex({ eventId: 1, userEmail: 1 }, { unique: true });
     console.log("You successfully connected to MongoDB!");
   } catch (err) {
     console.dir(err);

@@ -2,7 +2,7 @@ import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import { ObjectId } from "mongodb";
-import { connectToMongoDB, events } from "./db.js";
+import { connectToMongoDB, events, joins } from "./db.js";
 import { todayInDhaka } from "./utils.js";
 import { verifyToken } from "./verifyToken.js";
 import { validateEventInput } from "./validateEvent.js";
@@ -10,7 +10,7 @@ import { validateEventInput } from "./validateEvent.js";
 const app = express();
 const port = process.env.PORT || 8000;
 
-app.use(cors({ origin: process.env.CLIENT_URL }));
+app.use(cors({ origin: process.env.CLIENT_URL?.replace(/\/$/, "") }));
 app.use(express.json());
 
 app.get("/", (req, res) => {
@@ -59,6 +59,79 @@ app.post("/events", verifyToken, async (req, res) => {
 
   const result = await events.insertOne(event);
   res.status(201).send({ _id: result.insertedId, ...event });
+});
+
+// Has the logged-in user already joined this event?
+app.get("/events/:id/joined", verifyToken, async (req, res) => {
+  const { id } = req.params;
+  if (!ObjectId.isValid(id)) {
+    return res.send({ joined: false });
+  }
+
+  const joined = await joins.findOne({
+    eventId: new ObjectId(id),
+    userEmail: req.user.email,
+  });
+  res.send({ joined: Boolean(joined) });
+});
+
+// Join an event. The user comes from the token, so nobody can join as someone else.
+app.post("/events/:id/join", verifyToken, async (req, res) => {
+  const { id } = req.params;
+  if (!ObjectId.isValid(id)) {
+    return res.status(404).send({ msg: "Event not found" });
+  }
+
+  const event = await events.findOne({ _id: new ObjectId(id) });
+  if (!event) {
+    return res.status(404).send({ msg: "Event not found" });
+  }
+  if (event.date < todayInDhaka()) {
+    return res.status(400).send({ msg: "This event has already taken place." });
+  }
+
+  try {
+    await joins.insertOne({
+      eventId: event._id,
+      userEmail: req.user.email,
+      userName: req.user.name,
+      joinedAt: new Date(),
+    });
+  } catch (err) {
+    // 11000 = the unique index on (eventId, userEmail) said "already there"
+    if (err.code === 11000) {
+      return res.status(409).send({ msg: "You have already joined this event." });
+    }
+    throw err;
+  }
+
+  res.status(201).send({ joined: true });
+});
+
+// Every event the logged-in user joined, in event-date order.
+app.get("/joined-events", verifyToken, async (req, res) => {
+  const joined = await joins
+    .aggregate([
+      { $match: { userEmail: req.user.email } },
+      {
+        $lookup: {
+          from: "events",
+          localField: "eventId",
+          foreignField: "_id",
+          as: "event",
+        },
+      },
+      { $unwind: "$event" },
+      {
+        $replaceRoot: {
+          newRoot: { $mergeObjects: ["$event", { joinedAt: "$joinedAt" }] },
+        },
+      },
+      { $sort: { date: 1 } },
+    ])
+    .toArray();
+
+  res.send(joined);
 });
 
 await connectToMongoDB();
