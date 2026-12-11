@@ -134,6 +134,63 @@ app.get("/joined-events", verifyToken, async (req, res) => {
   res.send(joined);
 });
 
+
+app.get("/my-events", verifyToken, async (req, res) => {
+  const mine = await events
+    .find({ createdBy: req.user.email })
+    .sort({ createdAt: -1 })
+    .toArray();
+  res.send(mine);
+});
+
+app.put("/events/:id", verifyToken, async (req, res) => {
+  const { id } = req.params;
+  if (!ObjectId.isValid(id)) {
+    return res.status(404).send({ msg: "Event not found" });
+  }
+
+  const event = await events.findOne({ _id: new ObjectId(id) });
+  if (!event) {
+    return res.status(404).send({ msg: "Event not found" });
+  }
+  if (event.createdBy !== req.user.email) {
+    return res.status(403).send({ msg: "You can only edit your own events." });
+  }
+
+  const { data, errors } = validateEventInput(req.body, event.date);
+  if (errors) {
+    return res
+      .status(400)
+      .send({ msg: "Please check the form and try again.", errors });
+  }
+
+  await events.updateOne(
+    { _id: event._id },
+    { $set: { ...data, updatedAt: new Date() } },
+  );
+  res.send({ ...event, ...data });
+});
+
+
+app.delete("/events/:id", verifyToken, async (req, res) => {
+  const { id } = req.params;
+  if (!ObjectId.isValid(id)) {
+    return res.status(404).send({ msg: "Event not found" });
+  }
+
+  const event = await events.findOne({ _id: new ObjectId(id) });
+  if (!event) {
+    return res.status(404).send({ msg: "Event not found" });
+  }
+  if (event.createdBy !== req.user.email) {
+    return res.status(403).send({ msg: "You can only delete your own events." });
+  }
+
+  await events.deleteOne({ _id: event._id });
+  await joins.deleteMany({ eventId: event._id });
+  res.send({ deleted: true });
+});
+
 await connectToMongoDB();
 
 app.listen(port, () => {

@@ -31,7 +31,7 @@ function isHttpUrl(value) {
 }
 
 /** Returns { data } when the input is fine, or { errors } keyed by field name. */
-export function validateEventInput(body) {
+export function validateEventInput(body, currentDate) {
   const input = body ?? {};
   const data = {
     title: String(input.title ?? "").trim(),
@@ -62,7 +62,7 @@ export function validateEventInput(body) {
 
   if (!isRealDate(data.date)) {
     errors.date = "Please choose a valid date.";
-  } else if (data.date <= todayInDhaka()) {
+  } else if (data.date <= todayInDhaka() && data.date !== currentDate) {
     errors.date = "The event date must be in the future.";
   }
 
